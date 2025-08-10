@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Bestia Tracker</title>
+<link rel="icon" href="icons/icon-512.png" sizes="512x512" />
+<link rel="apple-touch-icon" href="icons/icon-512.png" />
+<style>
+  body { font-family: Arial, sans-serif; background: #f4f4f4; margin: 0; padding: 0; }
+  header { background: #222; color: white; padding: 10px; text-align: center; }
+  #topControls { display: flex; justify-content: center; padding: 10px; }
+  .btn { padding: 6px 10px; margin: 3px; border: none; border-radius: 5px; cursor: pointer; color: white; font-weight: bold; }
+  .btn-danger { background: #f44336; }
+  .btn-mazziere { background: #c9a0dc; color: black; }
+  .btn-cicca { background: #f7b267; color: black; }
+  .btn-mezza { background: #ffeb3b; color: black; }
+  .btn-bestia { background: #f44336; }
+  .btn-v1 { background: #a8e6cf; color: black; }
+  .btn-v2 { background: #81c784; color: black; }
+  .btn-v3 { background: #388e3c; }
+  #settings { margin: 10px; background: white; padding: 10px; border-radius: 8px; }
+  #playerInput { display: flex; gap: 5px; margin: 10px; }
+  #playerInput input { flex: 1; padding: 5px; }
+  #playersTable, #rounds { margin: 10px; background: white; border-radius: 8px; padding: 10px; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { padding: 8px; text-align: center; border-bottom: 1px solid #ddd; }
+  .round { border: 1px solid #ccc; border-radius: 8px; padding: 10px; margin-top: 10px; background: #fafafa; }
+  .round-buttons { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-start; }
+  .button-block { display: flex; flex-direction: column; align-items: center; min-width: 90px; }
+  .selected-names {
+    font-size: 0.8em;
+    color: #333;
+    margin-top: 4px;
+    min-height: 32px;
+    text-align: center;
+    white-space: pre-line;
+  }
+  .edit-btn, .delete-btn { cursor: pointer; margin-left: 5px; }
+  .edit-btn { color: #2196F3; }
+  .delete-btn { color: #f44336; }
+  .modal {
+    display: none; position: fixed; z-index: 10; left: 0; top: 0; width: 100%; height: 100%;
+    background: rgba(0,0,0,0.4); justify-content: center; align-items: center;
+  }
+  .modal-content {
+    background: white; padding: 20px; border-radius: 8px; max-width: 300px; width: 90%;
+  }
+  .modal-content h3 { margin-top: 0; }
+  .player-option { display: block; margin: 5px 0; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Bestia - Gestione Punteggi</h1>
+</header>
+
+<div id="topControls">
+  <button class="btn btn-danger" onclick="resetGame()">🆕 Nuova partita</button>
+</div>
+
+<div id="settings">
+  <h2>Impostazioni</h2>
+  <label>Quota base (€): <input type="number" id="quotaBase" step="0.01" value="0.30"></label><br>
+  <label>Quota mazziere (€): <input type="number" id="quotaMazziere" step="0.01" value="0.60"></label>
+</div>
+
+<div id="playerInput">
+  <input type="text" id="playerName" placeholder="Nome giocatore" />
+  <button class="btn" style="background:#007BFF" onclick="addPlayer()">Aggiungi</button>
+</div>
+
+<div id="playersTable">
+  <h2>Giocatori</h2>
+  <table>
+    <thead>
+      <tr><th>Nome</th><th>Crediti (€)</th><th>Azioni</th></tr>
+    </thead>
+    <tbody id="playersList"></tbody>
+  </table>
+</div>
+
+<div id="rounds">
+  <h2>Round di gioco</h2>
+  <button class="btn" style="background:#007BFF" onclick="addRound()">Nuovo Round</button>
+  <div id="roundsContainer"></div>
+</div>
+
+<!-- Popup selezione giocatori -->
+<div id="playerModal" class="modal">
+  <div class="modal-content">
+    <h3 id="modalTitle"></h3>
+    <div id="modalPlayers"></div>
+    <button class="btn" style="background:#007BFF" onclick="confirmSelection()">Conferma</button>
+    <button class="btn" style="background:#aaa;" onclick="closeModal()">Annulla</button>
+  </div>
+</div>
+
+<script>
+let players = [];
+let rounds = [];
+let currentAction = null;
+let currentRoundIndex = null;
+let currentButton = null;
+
+function saveGame() {
+  localStorage.setItem("bestia_game", JSON.stringify({
+    players, rounds,
+    quotaBase: document.getElementById('quotaBase').value,
+    quotaMazziere: document.getElementById('quotaMazziere').value
+  }));
+}
+
+function loadGame() {
+  const data = JSON.parse(localStorage.getItem("bestia_game") || "{}");
+  if (data.players) players = data.players;
+  if (data.rounds) rounds = data.rounds;
+  if (data.quotaBase) document.getElementById('quotaBase').value = data.quotaBase;
+  if (data.quotaMazziere) document.getElementById('quotaMazziere').value = data.quotaMazziere;
+
+  updatePlayersTable();
+  renderRounds();
+  recalcAll();
+}
+
+function resetGame() {
+  if (confirm("Sei sicuro di voler iniziare una nuova partita?")) {
+    players = [];
+    rounds = [];
+    updatePlayersTable();
+    document.getElementById('roundsContainer').innerHTML = '';
+    saveGame();
+  }
+}
+
+function addPlayer() {
+  const nameInput = document.getElementById('playerName');
+  const name = nameInput.value.trim();
+  if (name && players.length < 10) {
+    players.push({ name, credits: 0 });
+    nameInput.value = '';
+    updatePlayersTable();
+    saveGame();
+  }
+}
+
+function editPlayer(index) {
+  const newName = prompt("Modifica nome giocatore:", players[index].name);
+  if (newName && newName.trim()) {
+    players[index].name = newName.trim();
+    updatePlayersTable();
+    saveGame();
+  }
+}
+
+function deletePlayer(index) {
+  if (confirm(`Vuoi eliminare ${players[index].name}?`)) {
+    players.splice(index, 1);
+    updatePlayersTable();
+    saveGame();
+  }
+}
+
+function updatePlayersTable() {
+  const list = document.getElementById('playersList');
+  list.innerHTML = '';
+  players.forEach((p, i) => {
+    const row = document.createElement('tr');
+    row.innerHTML = `<td>${p.name}</td><td>${p.credits.toFixed(2)}</td>
+                     <td>
+                       <span class="edit-btn" onclick="editPlayer(${i})">✏️</span>
+                       <span class="delete-btn" onclick="deletePlayer(${i})">🗑</span>
+                     </td>`;
+    list.appendChild(row);
+  });
+}
+
+function renderRounds() {
+  const container = document.getElementById('roundsContainer');
+  container.innerHTML = '';
+  rounds.forEach((r, index) => {
+    const roundDiv = document.createElement('div');
+    roundDiv.className = 'round';
+    roundDiv.innerHTML = `
+      <h3>Round ${index+1}</h3>
+      <div class="round-buttons">
+        ${renderButton("Mazziere", "mazziere", index, "btn-mazziere")}
+        ${renderButton("Cicca", "cicca", index, "btn-cicca")}
+        ${renderButton("Mezza Cicca", "mezzaCicca", index, "btn-mezza")}
+        ${renderButton("Bestia", "bestia", index, "btn-bestia")}
+        ${renderButton("Vince 1 Mano", "vince1", index, "btn-v1")}
+        ${renderButton("Vince 2 Mani", "vince2", index, "btn-v2")}
+        ${renderButton("Vince 3 Mani", "vince3", index, "btn-v3")}
+      </div>
+      <p><strong>Piatto:</strong> €<span class="piatto">${r.piatto?.toFixed(2) || "0.00"}</span></p>
+    `;
+    container.appendChild(roundDiv);
+  });
+}
+
+function renderButton(label, action, roundIndex, btnClass) {
+  const sel = rounds[roundIndex].actions?.[action] || [];
+  const selectedNames = sel.map(i => players[i]?.name || "").join("\n");
+  const dataSel = sel.length ? `data-selected='${JSON.stringify(sel)}'` : "";
+  return `
+    <div class="button-block">
+      <button class="btn ${btnClass}" onclick="openModal('${action}', this, ${roundIndex})" ${dataSel}>${label}</button>
+      <div class="selected-names">${selectedNames}</div>
+    </div>
+  `;
+}
+
+function addRound() {
+  if (players.length === 0) {
+    alert('Aggiungi almeno un giocatore!');
+    return;
+  }
+  rounds.push({ piatto: 0, actions: {} });
+  renderRounds();
+  saveGame();
+}
+
+function openModal(action, btn, roundIndex) {
+  currentAction = action;
+  currentButton = btn;
+  currentRoundIndex = roundIndex;
+  document.getElementById('modalTitle').innerText = `Seleziona giocatori per: ${btn.innerText}`;
+  const container = document.getElementById('modalPlayers');
+  container.innerHTML = '';
+
+  const oldSelection = JSON.parse(btn.dataset.selected || "[]");
+  players.forEach((p, i) => {
+    const checked = oldSelection.includes(i) ? "checked" : "";
+    container.innerHTML += `<label class="player-option">
+      <input type="checkbox" value="${i}" ${checked}> ${p.name}
+    </label>`;
+  });
+  document.getElementById('playerModal').style.display = 'flex';
+}
+
+function closeModal() {
+  document.getElementById('playerModal').style.display = 'none';
+}
+
+function confirmSelection() {
+  const selected = [...document.querySelectorAll('#modalPlayers input:checked')].map(cb => parseInt(cb.value));
+  if (!rounds[currentRoundIndex].actions) rounds[currentRoundIndex].actions = {};
+  rounds[currentRoundIndex].actions[currentAction] = selected;
+  currentButton.dataset.selected = JSON.stringify(selected);
+
+  recalcAll();
+  updatePlayersTable();
+  renderRounds();
+  saveGame();
+  closeModal();
+}
+
+function recalcAll() {
+  const quotaBase = parseFloat(document.getElementById('quotaBase').value);
+  const quotaMazziere = parseFloat(document.getElementById('quotaMazziere').value);
+
+  players.forEach(p => p.credits = 0);
+  let carryOver = 0;
+
+  rounds.forEach((round) => {
+    let piatto = carryOver;
+    const act = round.actions || {};
+
+    if (act.mazziere?.length > 0) {
+      piatto += quotaBase * (players.length - act.mazziere.length) + quotaMazziere * act.mazziere.length;
+      act.mazziere.forEach(i => players[i].credits -= quotaMazziere);
+      players.forEach((p, idx) => {
+        if (!act.mazziere.includes(idx)) p.credits -= quotaBase;
+      });
+    }
+
+    if (act.cicca?.length > 0) {
+      piatto += quotaBase * act.cicca.length;
+      act.cicca.forEach(i => players[i].credits -= quotaBase);
+    }
+
+    if (act.mezzaCicca?.length > 0) {
+      piatto += (quotaBase / 2) * act.mezzaCicca.length;
+      act.mezzaCicca.forEach(i => players[i].credits -= (quotaBase / 2));
+    }
+
+    ["vince1","vince2","vince3"].forEach(v => {
+      if (act[v]?.length > 0) {
+        let mani = (v === "vince1") ? 1 : (v === "vince2") ? 2 : 3;
+        const mezzaCiccaPlayers = act.mezzaCicca || [];
+
+        act[v].forEach(i => {
+          let amount = (piatto / 3) * mani;
+          if (mezzaCiccaPlayers.includes(i)) amount /= 2;
+          players[i].credits += amount;
+        });
+      }
+    });
+
+    carryOver = 0;
+    if (act.bestia?.length > 0) {
+      const mezzaCiccaPlayers = act.mezzaCicca || [];
+      act.bestia.forEach(i => {
+        let loss = piatto;
+        if (mezzaCiccaPlayers.includes(i)) loss /= 2;
+        players[i].credits -= loss;
+        carryOver += loss;
+      });
+    }
+
+    round.piatto = piatto;
+  });
+}
+
+loadGame();
+</script>
+
+</body>
+</html>
